@@ -2,10 +2,11 @@
 
 # joint: (channel, lowest angle, highest angle)
 JOINTS = {
-    "claw":     (0, 10, 80),
+    "claw":     (0, 0, 180),    # 0 = closed, 180 = fully open; both ends quiet on the arm on 2026-11-11
     "base":     (1, 0, 180),
     "shoulder": (2, 0, 60),     # fitted at servo 0; 0-60 checked by eye on 2026-11-09
     "elbow":    (3, 50, 130),    # 50-130 confirmed on the arm on 2026-11-10
+    "platform": (4, 5, 165),     # rising platform MG996R; 5 = bottom, 165 = top, measured on the arm on 2026-11-14
 }
 
 # Pulse lengths (microseconds) that 0 and 180 degrees mean for each joint.
@@ -27,7 +28,7 @@ MAX_PULSE_US = 2500
 # The shoulder and elbow glide slower, the same speed up and down.
 # The first move after a joint has been relaxed still jumps, because its position isn't known.
 GLIDE_STEP_US = 30
-GLIDE_STEP_US_BY_JOINT = {"elbow": 15, "shoulder": 8}
+GLIDE_STEP_US_BY_JOINT = {"elbow": 8, "shoulder": 8, "claw": 150}   # the claw snaps open and shut fast
 GLIDE_STEP_SECONDS = 0.01
 
 # The shoulder and elbow remember their last pulse in PULSE_FILE, so the next script

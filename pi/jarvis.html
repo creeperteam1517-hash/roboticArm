@@ -72,6 +72,9 @@ button{font:inherit;color:inherit}
 .rblabel{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:4px 0 6px;display:block}
 .rbrow{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 .rbmove{text-transform:capitalize}
+.cam{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.cam .mini{align-self:flex-start}
+.cam img{width:100%;aspect-ratio:4/3;object-fit:cover;border:1px solid var(--line);border-radius:6px;background:#000}
 .rbj{border:1px solid var(--line);border-radius:6px;background:var(--raise);padding:9px 10px;margin-bottom:8px;display:flex;flex-direction:column;gap:6px}
 .rbj .h{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--teal)}
 .rbj .h b{font-family:var(--display);font-size:22px;letter-spacing:.04em;color:var(--fg);font-weight:700}
@@ -160,9 +163,36 @@ textarea:focus,button:focus-visible,input:focus-visible{outline:2px solid var(--
       </div>
       <div class="pane" data-pane="robot" hidden>
         <div class="rbtop"><span id="rbState">Checking the arm...</span></div>
+        <div class="cam">
+          <button class="mini" id="camBtn" type="button" aria-pressed="false">Show camera</button>
+          <img id="camImg" alt="Live view from the arm camera" hidden>
+          <p class="hint" id="camNote" hidden></p>
+        </div>
         <span class="rblabel">Routines</span>
         <div class="rbrow" id="rbMoves"></div>
         <div id="rbJoints"></div>
+        <span class="rblabel">Teach a pick-up</span>
+        <div class="rbrow" id="rbTeach"></div>
+        <span class="rblabel">Reach examples <b id="rbReachCount"></b></span>
+        <div class="rbrow">
+          <button class="mini" id="rbReachAdd" type="button">Save reach example</button>
+          <button class="mini" id="rbReachClear" type="button">Clear examples</button>
+        </div>
+        <p class="hint">Teach how far to reach. Put the ball somewhere, lower the claw onto it with the sliders, then press <b>Save reach example</b>: the arm lifts to Look and photographs the ball. Do this with the ball close, in the middle and far away. Jarvis compares new photos with these to judge how far to reach.</p>
+        <span class="rblabel">Green ball <b id="rbBallCount"></b></span>
+        <div class="rbrow">
+          <button class="mini" id="rbBallTeach" type="button">Teach itself (ball in claw)</button>
+          <button class="mini" id="rbBallFind" type="button">Find green ball</button>
+          <button class="mini" id="rbBallSpot" type="button">Save ball spot</button>
+          <button class="mini" id="rbBallGrab" type="button">Grab green ball</button>
+          <button class="mini" id="rbBallClear" type="button">Clear ball spots</button>
+        </div>
+        <p class="hint" id="rbBallResult"></p>
+        <img id="rbBallPhoto" alt="Camera photo with the green ball circled" hidden style="width:100%;border-radius:8px;margin-top:6px">
+        <p class="hint"><b>Auto-aim (best):</b> make sure the camera can see the claw and the ball. Jarvis finds the claw by opening and partly closing it and seeing what moved (a hot-pink or magenta sticker on the claw tip also works, and is quicker). Then <b>Grab green ball</b> watches the camera and steers the claw onto the ball by itself. It still works if the camera is moved. Keep hands clear.</p>
+        <p class="hint">Without a sticker: put the ball in the open claw, close the claw on it, then press <b>Teach itself</b>. The arm carries the ball to 8 places, photographs it at each, and learns how to reach anywhere. Keep hands clear and watch it; press Stop if it bumps anything.</p>
+        <p class="hint">Jarvis finds the ball by its bright green colour. The camera must stay still, not on the arm. To teach by hand instead: put the ball down, open the claw and line it up right over the ball with the sliders, then press <b>Save ball spot</b> (the arm lifts and photographs the ball). Teach about 5 spots all over the mouse pad. Then <b>Grab green ball</b> works out the angles for wherever the ball is.</p>
+        <p class="hint">Put a bit of tape on the table where the arm can reach down. Then use the sliders and press each button: <b>Look</b> with the arm raised so the camera sees the object on the tape, <b>Grab</b> with the claw down around the tape, <b>Open</b> and <b>Closed</b> with the claw open and shut. Then ask Jarvis to pick something up from the tape's distance.</p>
         <button class="stopbtn" id="rbStop" type="button">STOP</button>
         <p class="hint">Stop cancels the move and relaxes the servos; a raised arm may drop. Jarvis can't see the arm, so watch it, and keep your hands clear. You can also just ask Jarvis, for example "clap the claw".</p>
       </div>
@@ -205,8 +235,23 @@ textarea:focus,button:focus-visible,input:focus-visible{outline:2px solid var(--
   const $ = (id) => document.getElementById(id);
   const logEl = $("log"), input = $("input"), sendEl = $("send"), stateEl = $("state"), noticeEl = $("notice");
   let state = null, online = false, thinking = false, audio = null;
-  let voiceOn = true;
+  let voiceOn = true, voiceProblem = "";
   try { voiceOn = localStorage.getItem("jarvis-voice") !== "off"; } catch {}
+
+  // Live camera: off until pressed, and it stops when the page is hidden so the webcam isn't left on.
+  const camBtn = $("camBtn"), camImg = $("camImg"), camNote = $("camNote");
+  function camSet(on, note) {
+    camBtn.setAttribute("aria-pressed", String(on));
+    camBtn.textContent = on ? "Hide camera" : "Show camera";
+    camImg.hidden = !on;
+    camImg.onerror = on ? () => camSet(false, "The camera isn't showing. Check the webcam is plugged into the Pi, then try again.") : null;
+    camImg.src = on ? "/api/camera.mjpg?t=" + Date.now() : "";
+    if (!on) camImg.removeAttribute("src");
+    camNote.textContent = note || "";
+    camNote.hidden = !note;
+  }
+  camBtn.addEventListener("click", () => camSet(camBtn.getAttribute("aria-pressed") !== "true"));
+  document.addEventListener("visibilitychange", () => { if (document.hidden && !camImg.hidden) camSet(false); });
 
   async function post(path, body) {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -304,7 +349,7 @@ textarea:focus,button:focus-visible,input:focus-visible{outline:2px solid var(--
     if (!("speechSynthesis" in window)) return begin();
     const voices = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
     const british = voices.filter((v) => /en[-_]GB/i.test(v.lang));
-    const pick = british.find((v) => /george|daniel|arthur|male|ryan|oliver/i.test(v.name)) || british[0] || voices[0];
+    const pick = british.find((v) => /george|daniel|arthur|\bmale|ryan|oliver/i.test(v.name)) || british[0] || voices[0];
     const line = new SpeechSynthesisUtterance(text);
     if (pick) line.voice = pick;
     line.lang = pick ? pick.lang : "en-GB";
@@ -327,7 +372,13 @@ textarea:focus,button:focus-visible,input:focus-visible{outline:2px solid var(--
         audio.onended = audio.onerror = () => { setSpeaking(false); URL.revokeObjectURL(url); begin(); };
         await audio.play();
         return;
-      } catch {}
+      } catch (problem) {
+        // Say once why George isn't talking, instead of silently switching voice.
+        if (problem.name === "Error" && problem.message !== voiceProblem) {
+          voiceProblem = problem.message;
+          addMessage("note", `George can't speak, so this is the backup voice. ${problem.message}`, true);
+        }
+      }
     }
     backupVoice(text, begin);
   }
@@ -423,7 +474,55 @@ textarea:focus,button:focus-visible,input:focus-visible{outline:2px solid var(--
       $("rbJoints").append(w);
       jointUi.set(joint.name, { s, v, note });
     }
+    for (const [name, text] of TEACH) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "mini"; b.textContent = `Save ${text}`;
+      b.onclick = () => control(`Saved the ${text.toLowerCase()} position`, "/api/pose/save", { name });
+      $("rbTeach").append(b); teachButtons.set(name, b);
+    }
   }
+  const TEACH = [["look", "Look"], ["grab", "Grab"], ["claw_open", "Open"], ["claw_closed", "Closed"]];
+  $("rbReachAdd").onclick = () => control("Saved a reach example (the arm lifts to Look for a photo)", "/api/reach/add", {});
+  $("rbReachClear").onclick = () => { if (confirm("Delete all reach examples?")) control("Cleared reach examples", "/api/reach/clear", {}); };
+  function showBallPhoto() {
+    $("rbBallPhoto").src = `/api/ball/last.jpg?t=${Date.now()}`;
+    $("rbBallPhoto").hidden = false;
+  }
+  const pct = (w) => `${Math.round(w.x * 100)}% across, ${Math.round(w.y * 100)}% down`;
+  $("rbBallFind").onclick = async () => {
+    try {
+      const r = await (await post("/api/ball/find", {})).json();
+      $("rbBallResult").textContent = (!r.where ? "No green ball in the photo." : `Ball found ${pct(r.where)}.`)
+        + (r.sticker ? ` Claw sticker found ${pct(r.sticker)} (yellow circle), so Grab will auto-aim.` : " No pink claw sticker seen.");
+      showBallPhoto();
+    } catch (problem) { $("rbBallResult").textContent = problem.message; }
+  };
+  $("rbBallSpot").onclick = async () => {
+    try {
+      const r = await (await post("/api/ball/spot/add", {})).json();
+      state = r; $("rbBallResult").textContent = `Saved a ball spot with the ball ${pct(r.where)}.`; showBallPhoto();
+    } catch (problem) { $("rbBallResult").textContent = problem.message; }
+    refresh();
+  };
+  $("rbBallTeach").onclick = async () => {
+    if (!confirm("Is the ball held in the claw? The arm will carry it to 8 places. Keep hands clear.")) return;
+    $("rbBallResult").textContent = "Teaching itself... (about a minute)";
+    try {
+      const r = await (await post("/api/ball/teach", {})).json();
+      state = r; $("rbBallResult").textContent = r.done; showBallPhoto();
+    } catch (problem) { $("rbBallResult").textContent = problem.message; }
+    refresh();
+  };
+  $("rbBallGrab").onclick = async () => {
+    $("rbBallResult").textContent = "Grabbing...";
+    try {
+      const r = await (await post("/api/ball/grab", {})).json();
+      state = r; $("rbBallResult").textContent = r.done; showBallPhoto();
+    } catch (problem) { $("rbBallResult").textContent = problem.message; showBallPhoto(); }
+    refresh();
+  };
+  $("rbBallClear").onclick = () => { if (confirm("Delete all ball spots?")) control("Cleared ball spots", "/api/ball/spot/clear", {}); };
+  const teachButtons = new Map();
   const stopArm = () => { stopTalking(); control("Stop", "/api/stop", {}); };
   $("rbStop").onclick = stopArm;
   $("stopArm").onclick = stopArm;
@@ -545,6 +644,24 @@ textarea:focus,button:focus-visible,input:focus-visible{outline:2px solid var(--
     rb.className = running ? "moving" : "on";
     rb.textContent = running ? `Running ${label(state.running)}${state.step ? ": " + state.step + "°" : ""}` : "Ready. Commands are sent to the arm on this Pi.";
     for (const [name, b] of moveButtons) { b.disabled = !online || running; b.classList.toggle("active", state.running === name); }
+    const reach = state.reach_examples || [];
+    $("rbReachCount").textContent = reach.length ? `(${reach.length} saved: ` + reach.map((e) => `shoulder ${e.shoulder}°, elbow ${e.elbow}°`).join("; ") + ")" : "(none yet)";
+    $("rbReachAdd").disabled = !online || running || !(state.poses || {}).look;
+    $("rbReachAdd").title = (state.poses || {}).look ? "" : "Save Look first";
+    $("rbReachClear").disabled = !online || !reach.length;
+    const spots = state.ball_spots || [];
+    $("rbBallCount").textContent = `(${spots.length ? spots.length + " spot" + (spots.length > 1 ? "s" : "") + " taught" : "no spots yet"})`;
+    for (const id of ["rbBallFind", "rbBallSpot", "rbBallTeach"]) $(id).disabled = !online || running;
+    $("rbBallGrab").disabled = !online || running || !spots.length;
+    $("rbBallClear").disabled = !online || !spots.length;
+    for (const [name, text] of TEACH) {
+      const b = teachButtons.get(name), saved = (state.poses || {})[name];
+      if (!b) continue;
+      b.disabled = !online || running;
+      b.textContent = saved ? `${text} ✓` : `Save ${text}`;
+      b.title = saved ? "Saved: " + Object.entries(saved).map(([j, a]) => `${j} ${a}°`).join(", ") + ". Press to save again." : "Not saved yet";
+      b.classList.toggle("active", Boolean(saved));
+    }
     for (const joint of state.joints) {
       const ui = jointUi.get(joint.name); if (!ui) continue;
       ui.s.disabled = !online || running || !(joint.tested || unlocked.has(joint.name));

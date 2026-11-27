@@ -1,0 +1,13 @@
+[Unit]
+Description=Jarvis with hand control for the iPad (secure, home Wi-Fi only)
+After=jarvis.service
+
+[Service]
+WorkingDirectory=%h/roboticArm/hand
+Environment=HAND_TLS=1 JARVIS_URL=http://127.0.0.1:8000
+ExecStart=/usr/bin/python3 -B -u hand_server.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

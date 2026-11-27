@@ -9,7 +9,7 @@ This is a work in progress.
 | Part | Status |
 |---|---|
 | Sending commands from the PC to the Pi | Working |
-| Claw | Moved on real hardware, from 10 to 80 degrees |
+| Claw | Moved on real hardware, from 0 (closed) to 180 (open) |
 | Base | Calibrated on real hardware, 0 to 180 degrees, but sometimes doesn't move |
 | Shoulder and elbow | Not tested yet |
 | Jarvis page (buttons and chat) | Installed on the Pi. The Clap button moved the real claw. Chat tested offline, not yet with real keys |
@@ -24,7 +24,7 @@ This is a work in progress.
 
 | Joint | Channel | Allowed angles |
 |---|---|---|
-| Claw | 0 | 10 to 80 |
+| Claw | 0 | 0 to 180 |
 | Base | 1 | 0 to 180 (calibrated) |
 | Shoulder | 2 | 0 to 60 |
 | Elbow | 3 | 50 to 130 |

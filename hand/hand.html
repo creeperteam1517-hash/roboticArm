@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand control</title>
+<style>
+  body { margin: 0; padding: 16px; background: #0d1520; color: #e8f1fa; font: 18px/1.5 system-ui, sans-serif; text-align: center; }
+  canvas { width: 100%; max-width: 720px; background: #000; border-radius: 12px; }
+  #state { font-size: 44px; font-weight: 600; margin: 12px 0 0; }
+  #note { color: #9fb4c8; margin: 4px 0 12px; }
+  #joints { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 12px auto; max-width: 1000px; }
+  .counter { box-sizing: border-box; flex: 0 1 112px; padding: 10px 8px; border-radius: 12px; background: #1c2a3a; border: 2px solid transparent; }
+  .counter.on { border-color: #f2b632; }
+  .counter.on .number, .counter.on i { color: #f2b632; }
+  .number { font-size: 36px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .bar { height: 8px; border-radius: 4px; background: #0d1520; overflow: hidden; margin: 6px 0; }
+  .bar i { display: block; height: 100%; background: #39d98a; }
+  .counter.on .bar i { background: #f2b632; }
+  .counter small { color: #9fb4c8; }
+  button { font: inherit; padding: 12px 28px; border: 0; border-radius: 10px; margin: 4px; cursor: pointer; }
+  #start { background: #2fb37a; color: #04140c; }
+  #armstart { background: #f2b632; color: #1a1200; }
+  #armstop { background: #e05252; color: #fff; font-weight: 600; padding: 12px 44px; }
+  #arm { display: inline-block; padding: 6px 24px; border-radius: 10px; font-weight: 600; background: #1c2a3a; color: #9fb4c8; }
+  #arm.alarm { background: #e05252; color: #fff; }
+  #arm.on { background: #f2b632; color: #1a1200; }
+  .counter em { display: block; font-style: normal; font-size: 13px; color: #9fb4c8; }
+  .inside h1, .inside body > p { display: none; }
+  .inside body { background: #0c1220; padding: 8px 12px; font-size: 15px; }
+  .inside button { padding: 7px 16px; }
+  .inside #state { font-size: 24px; margin: 4px 0 0; }
+  .inside #note { margin: 0 0 6px; }
+  .inside #joints { margin: 8px auto; gap: 6px; }
+  .inside .counter { flex-basis: 88px; padding: 4px; font-size: 13px; }
+  .inside .counter em { display: none; }
+  .inside .number { font-size: 24px; }
+  .inside canvas { max-width: 230px; }
+  .inside { color-scheme: dark; }
+</style>
+</head>
+<body>
+<h1>Hand control</h1>
+<div id="arm" class="off">ARM OFF</div>
+<p>Nothing is sent to the arm unless it says <b>ARM ON</b>. The <b>elbow</b> moves slowly on purpose. The video stays on this PC.</p>
+<button id="start">Start camera</button><button id="armstart">Start arm</button><button id="armstop">STOP ARM</button><br><button id="record">Record move</button><button id="calibrate">Calibrate hand</button><button id="missed">It got it wrong</button><button id="stop">Stop camera</button>
+<div id="joints"></div>
+<div id="state" role="status">Off</div>
+<div id="note">Press Start camera, then allow the camera.</div>
+<canvas id="view" width="640" height="480"></canvas>
+<script type="module">
+import { decide, openness, snapSpotter, openAmount, steady, bend, DEFAULT_RANGE } from "./decide.js";
+import { pickHand, JOINTS } from "./flick.js";
+import { armLink } from "./link.js";
+import { handControl, openPart, LIMITS } from "./control.js";
+const LIB = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const $ = id => document.getElementById(id);
+const view = $("view"), pen = view.getContext("2d"), video = document.createElement("video");
+video.muted = true; video.playsInline = true;
+let finder = null, stream = null, run = 0, tracker = decide();
+const say = (state, note) => { $("state").textContent = state; $("note").textContent = note; };
+
+async function loadFinder() {
+  const { FilesetResolver, HandLandmarker } = await import(LIB + "/vision_bundle.mjs");
+  const files = await FilesetResolver.forVisionTasks(LIB + "/wasm");
+  return HandLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: MODEL }, runningMode: "VIDEO", numHands: 2,
+    minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.4 });
+}
+window.loadFinder = loadFinder;
+
+// Notes what happened in hand/page.log on this PC, so problems can be looked at. No pictures.
+const note = (what, why = "") => { fetch("/log", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ tab: tabId, what, why: String(why).slice(0, 200) }) }).catch(() => {}); };
+const tabId = Math.random().toString(36).slice(2, 6);
+
+function stop(message = "Stopped.") {
+  run++;
+  arm.stop(message);
+  recording = null;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  pen.clearRect(0, 0, view.width, view.height);
+  showJoints();
+  say("Off", message);
+}
+
+// The camera stays on until Stop camera. It's opened once and kept: a hand finder problem only rebuilds
+// the finder. If the webcam itself fails it's tried once more, and then the page waits for the user.
+let wanted = false, spare = 1, unlock = null, finderFails = 0;
+function keep(on) {
+  wanted = on; spare = 1; finderFails = 0;
+  try { sessionStorage.setItem("camera", on ? "on" : ""); } catch (e) { /* it just won't be remembered */ }
+  if (!on && unlock) { unlock(); unlock = null; }
+}
+function failed(why) {
+  note("camera failed", why);
+  if (!wanted || spare-- <= 0) { keep(false); stop(why + " Press Start camera to try again."); return; }
+  stop(why + " Trying once more...");
+  const mine = run;
+  setTimeout(() => { if (wanted && mine === run) start(); }, 2000);
+}
+
+// Only one tab may use the camera.
+async function onlyTab() {
+  if (unlock || !navigator.locks) return true;
+  for (let i = 0; i < 4; i++) {            // after a refresh the old page may need a moment to let go
+    const got = await new Promise(done => navigator.locks.request("hand-camera", { ifAvailable: true },
+      lock => { if (!lock) { done(false); return; } done(true); return new Promise(release => { unlock = release; }); }).catch(() => done(true)));
+    if (got) return true;
+    await new Promise(r => setTimeout(r, 300));
+  }
+  return false;
+}
+
+// The real webcam, not a pretend one such as OBS Virtual Camera.
+async function openCamera() {
+  const size = { width: { ideal: 640 }, height: { ideal: 480 } };
+  const got = await navigator.mediaDevices.getUserMedia({ video: size, audio: false });
+  const name = got.getVideoTracks()[0].label;
+  if (!/virtual/i.test(name)) return got;
+  const real = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === "videoinput" && d.label && !/virtual/i.test(d.label));
+  if (!real) return got;
+  got.getTracks().forEach(t => t.stop());
+  return navigator.mediaDevices.getUserMedia({ video: { ...size, deviceId: { exact: real.deviceId } }, audio: false });
+}
+
+async function start() {
+  if (stream || starting) return;          // already on: never open it twice
+  starting = true;
+  const mine = ++run;
+  try {
+    if (!await onlyTab()) { keep(false); note("another tab has the camera"); say("Off", "The camera is on in another Hand control tab. Use that one, or close it first."); return; }
+    say("Getting ready", "Loading the hand finder...");
+    finder = finder || await loadFinder();
+    if (mine !== run) return;
+    say("Getting ready", "Opening the camera. Choose Allow if it asks.");
+    const got = await openCamera();
+    if (mine !== run) { got.getTracks().forEach(t => t.stop()); return; }
+    stream = got;
+    note("camera on", got.getVideoTracks()[0].label);
+    got.getVideoTracks()[0].addEventListener("ended", () => { if (stream === got) failed("The webcam dropped out."); });
+    setTimeout(() => { if (stream === got) { spare = 1; finderFails = 0; } }, 60000);
+    video.srcObject = stream;
+    await video.play();
+    if (mine !== run) return;
+    view.width = video.videoWidth; view.height = video.videoHeight;
+    lastHand = null; tracker = decide(); spot = snapSpotter(); control = handControl(); joint = 0;
+    frame(mine);
+  } catch (e) {
+    if (mine !== run) return;
+    if (e.name === "NotAllowedError") { note("camera not allowed"); keep(false); stop("The camera wasn't allowed."); return; }
+    failed({ NotFoundError: "No camera found. Is it plugged in?", NotReadableError: "Another program, such as Discord, is using the camera.",
+      AbortError: "Another program, such as Discord, is using the camera." }[e.name] || "Something went wrong: " + e.message + ".");
+  } finally { starting = false; }
+}
+let starting = false;
+
+// Rebuilds only the hand finder. The camera stays on and the arm goes off.
+async function rebuildFinder(why, mine) {
+  note("hand finder rebuilt", why);
+  arm.stop("The hand finder had a problem.");
+  if (++finderFails > 3) { keep(false); stop("The hand finder keeps failing: " + why + ". Press Start camera to try again."); return; }
+  try { finder.close(); } catch (e) { /* it may already be gone */ }
+  finder = null;
+  say("One moment", "Fixing the hand finder. The camera stays on.");
+  try {
+    const made = await loadFinder();
+    if (mine !== run) { made.close(); return; }
+    finder = made;
+    frame(mine);
+  } catch (e) { if (mine === run) { keep(false); stop("The hand finder wouldn't load. Is the internet on?"); } }
+}
+
+let recording = null;   // {from, until, frames} while recording
+function record() {
+  if (!stream) { say("Off", "Press Start camera first."); return; }
+  if (recording) return;
+  arm.stop("Stopped for the recording.");
+  const from = performance.now() + 3000;
+  recording = { from, until: from + 4000, frames: [] };
+}
+async function save(frames) {
+  try {
+    const r = await fetch("/record", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(frames) });
+    if (!r.ok) throw new Error("not saved");
+    const seen = frames.filter(f => f.hand).length;
+    message = { text: "Saved! Hand seen in " + seen + " of " + frames.length + " frames.", until: performance.now() + 8000 };
+  } catch (e) {
+    message = { text: "It didn't save. Try again.", until: performance.now() + 8000 };
+  }
+}
+let message = null;
+// Calibration: 3 seconds with the hand fully open, then 3 with a tight fist. Remembered on this PC.
+const smoothAmount = steady({ calm: 1.5, keen: 8 });
+let myRange = DEFAULT_RANGE, calibrating = null;
+try { const saved = JSON.parse(localStorage.getItem("handRange")); if (saved && saved.tip && saved.bend) myRange = saved; } catch (e) { /* use the default */ }
+function calibrate(hand, time) {
+  const c = calibrating;
+  if (time < c.from) { say("Get ready", (c.stage === "open" ? "Hold your hand fully OPEN" : "Make a tight FIST") + " in " + Math.ceil((c.from - time) / 1000) + " s"); return; }
+  if (hand) { c.tips.push(openness(hand, view.width, view.height)); c.bends.push(bend(hand, false, view.width, view.height)); }
+  say(c.stage === "open" ? "Keep it OPEN" : "Keep the FIST", Math.ceil((c.from + 3000 - time) / 1000) + " s");
+  if (time < c.from + 3000) return;
+  const mid = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+  if (c.tips.length < 20) { calibrating = null; message = { text: "Couldn't see your hand well enough. Try again in better light.", until: time + 8000 }; return; }
+  if (c.stage === "open") { calibrating = { stage: "fist", from: time + 2000, tips: [], bends: [], open: [mid(c.tips), mid(c.bends)] }; return; }
+  const [tipOpen, bendOpen] = c.open, tipFist = mid(c.tips), bendFist = mid(c.bends);
+  calibrating = null;
+  if (tipOpen - tipFist < 0.4 || bendFist - bendOpen < 0.15) { message = { text: "The open hand and the fist looked too alike. Try again.", until: time + 8000 }; return; }
+  myRange = { tip: [tipFist, tipOpen], bend: [bendOpen, bendFist] };
+  try { localStorage.setItem("handRange", JSON.stringify(myRange)); } catch (e) { /* it works until the page closes */ }
+  message = { text: "Calibrated! Fist is 0% and open is 100% for your hand.", until: time + 8000 };
+}
+const arm = armLink(LIMITS, (on, why) => {
+  $("arm").textContent = on ? "ARM ON" : "ARM OFF" + (why ? " - " + why : "");
+  $("arm").className = on ? "on" : why && !/^Stopped/.test(why) ? "off alarm" : "off";
+  note(on ? "arm on" : "arm off", why);
+});
+async function startArm() {
+  if (!stream || recording) { $("arm").textContent = "ARM OFF - Press Start camera first."; return; }
+  const mine = run, real = await arm.start();
+  if (!real) return;
+  if (mine !== run) { arm.stop(); return; }
+  joint = 0;
+  control = handControl({ from: { ...Object.fromEntries(Object.entries(real).filter(([, a]) => a !== null)) } });
+}
+let control = handControl(), angles = Object.fromEntries(JOINTS.map(j => [j, LIMITS[j][2]]));
+let joint = 0, spot = snapSpotter(), flickedAt = -Infinity;
+const counters = {};     // one counter for the hand and one for each joint
+function addCounter(name) {
+  const box = document.createElement("div"), label = document.createElement("div"), number = document.createElement("div"),
+    bar = document.createElement("div"), fill = document.createElement("i"), range = document.createElement("small");
+  box.className = "counter"; number.className = "number"; bar.className = "bar";
+  label.textContent = name;
+  const tag = document.createElement("em"); tag.textContent = name === "hand" ? "" : name === "elbow" ? "linked, slow" : "linked";
+  bar.append(fill); box.append(label, number, bar, range, tag);
+  $("joints").append(box);
+  counters[name] = { box, number, fill, range };
+}
+["hand", ...JOINTS].forEach(addCounter);
+counters.hand.range.textContent = "0% = fist";
+for (const j of JOINTS) counters[j].range.textContent = LIMITS[j][0] + " to " + LIMITS[j][1];
+function showJoints(score = null, hint = "") {
+  const put = (name, text, part) => { counters[name].number.textContent = text; counters[name].fill.style.width = 100 * part + "%"; };
+  put("hand", score === null ? "--" : (100 * score).toFixed(1) + "%", score === null ? 0 : score);
+  JOINTS.forEach((name, i) => {
+    const [low, high] = LIMITS[name];
+    put(name, Math.round(angles[name]), (angles[name] - low) / (high - low));
+    counters[name].box.classList.toggle("on", i === joint);
+    counters[name].range.textContent = i === joint && hint ? hint.replace("Close your hand a bit more", "close more").replace("Open your hand a bit more", "open more") : low + " to " + high;
+  });
+}
+showJoints();
+let lastTime = -1, lastHand = null, lookedAt = 0;
+function frame(mine) {
+  if (mine !== run) return;
+  try { look(); }
+  catch (e) { rebuildFinder(e.message, mine); return; }
+  requestAnimationFrame(() => frame(mine));
+}
+let seenGap = 0;
+let recent = [];         // the last 10 seconds of dots, so a missed flick can be looked at
+function look() {
+  if (video.currentTime !== lastTime) {
+    lastTime = video.currentTime;
+    const seen = finder.detectForVideo(video, performance.now());
+    const hand = pickHand(seen.landmarks, lastHand);
+    if (hand) { if (seenGap > 3000) note("hand back", "gone " + Math.round(seenGap / 1000) + " s"); seenGap = 0; lookedAt = performance.now(); }
+    else { seenGap = performance.now() - lookedAt; if (seenGap > 1500) lastHand = null; }
+    lastHand = hand || lastHand;
+    pen.save(); pen.translate(view.width, 0); pen.scale(-1, 1);
+    pen.drawImage(video, 0, 0, view.width, view.height);
+    pen.fillStyle = "#39d98a";
+    for (const p of hand || []) { pen.beginPath(); pen.arc(p.x * view.width, p.y * view.height, 5, 0, 7); pen.fill(); }
+    pen.restore();
+    const score = hand ? openness(hand, view.width, view.height) : null;
+    const now = tracker(score);
+    say({ open: "OPEN", closed: "CLOSED" }[now] || "No hand",
+      score ? "Openness " + score.toFixed(2) : "Hold your hand up to the camera.");
+    const time = performance.now();
+    // The hand counter: two measures mixed, then smoothed without lagging on real moves.
+    const amount = smoothAmount(hand ? openAmount(hand, view.width, view.height, myRange) : null, time);
+    const flick = spot(score, time) && !recording && !calibrating;
+    recent.push({ t: Math.round(time), w: view.width, h: view.height, flick, joint: JOINTS[joint], angle: Math.round(angles[JOINTS[joint]]), arm: arm.on(), hands: seen.landmarks.length,
+      hand: hand ? hand.map(p => [p.x, p.y, p.z].map(v => +v.toFixed(4))) : null });
+    while (time - recent[0].t > 10000) recent.shift();
+    if (flick) {
+      joint = (joint + 1) % JOINTS.length; flickedAt = time;
+    }
+    if (!recording && !calibrating) {
+      const moved = control(JOINTS[joint], amount, time);
+      angles = moved.angles;
+      showJoints(amount, moved.hint);
+      if (moved.also) arm.update(time, moved.also.joint, moved.also.goTo, true, moved.also.goTo);   // a glide being stopped
+      arm.update(time, JOINTS[joint], angles[JOINTS[joint]], moved.holding && !flick, moved.goTo);
+      if (moved.holding) say(JOINTS[joint] + " " + Math.round(angles[JOINTS[joint]]), "Fist = lowest, half closed = middle, open = highest. Hand " + (amount === null ? "--" : (100 * amount).toFixed(1) + "%"));
+    }
+    if (time - flickedAt < 900) say("SWITCH! Now: " + JOINTS[joint], "Close and open your hand quickly to switch again.");
+    if (calibrating) { showJoints(amount); calibrate(hand, time); }
+    if (message && time < message.until) $("note").textContent = message.text;
+    if (recording && time < recording.from) say("Ready... " + Math.ceil((recording.from - time) / 1000), "Hold your hand still.");
+    else if (recording) {
+      recording.frames.push({ t: Math.round(time - recording.from), w: view.width, h: view.height,
+        side: hand ? seen.handednesses?.[seen.landmarks.indexOf(hand)]?.[0]?.categoryName : null,
+        hand: hand ? hand.map(p => [p.x, p.y, p.z].map(v => +v.toFixed(4))) : null });
+      say("DO IT NOW!", "Do it two or three times.");
+      if (time >= recording.until) { save(recording.frames); recording = null; }
+    }
+  }
+}
+$("missed").onclick = () => { if (recent.length) save(recent); else say("Off", "Press Start camera first."); };
+$("start").onclick = () => { if (!stream) { keep(true); start(); } };
+$("record").onclick = record;
+$("stop").onclick = () => { note("Stop camera pressed"); keep(false); stop(); };
+$("armstart").onclick = () => { if (!calibrating) startArm(); };
+$("calibrate").onclick = () => {
+  if (!stream) { say("Off", "Press Start camera first."); return; }
+  arm.stop("Stopped while calibrating.");
+  calibrating = { stage: "open", from: performance.now() + 2000, tips: [], bends: [] };
+};
+$("armstop").onclick = () => arm.stop("Stopped.");
+addEventListener("keydown", e => { if (e.key === "Escape") arm.stop("Stopped with Esc."); });
+addEventListener("message", e => { if (e.origin === location.origin && e.data === "stop hand arm") arm.stop("Stopped from Jarvis."); });
+if (window.top !== window) document.documentElement.classList.add("inside");
+document.addEventListener("visibilitychange", () => { if (document.hidden) arm.stop("This tab was hidden."); if (stream) note(document.hidden ? "tab hidden" : "tab shown"); });
+addEventListener("error", e => note("page error", e.message));
+note("page opened", performance.getEntriesByType("navigation")[0]?.type);
+addEventListener("pagehide", () => { if (stream) note("page closed or refreshed"); stop(); });
+try { if (sessionStorage.getItem("camera") === "on") { wanted = true; start(); } } catch (e) { /* nothing remembered */ }
+</script>
+</body>
+</html>

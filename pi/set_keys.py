@@ -15,6 +15,24 @@ NAMES = [
 ]
 
 
+def clean(key):
+    """Drop what a paste can add by accident: paste markers, spaces and invisible characters."""
+    for marker in ("[200~", "[201~"):
+        key = key.replace(marker, "")
+    return "".join(c for c in key if c.isascii() and (c.isalnum() or c in "_-"))
+
+
+def looks_like_elevenlabs(key):
+    old_style = len(key) == 32 and all(c in "0123456789abcdef" for c in key)
+    return old_style or (key.startswith("sk_") and key.count("sk_") == 1 and len(key) >= 40)
+
+
+def looks_right(name, key):
+    if name == "ANTHROPIC_API_KEY":
+        return key.startswith("sk-ant-") and key.count("sk-ant-") == 1 and len(key) >= 60
+    return looks_like_elevenlabs(key)
+
+
 def read_existing():
     values = {}
     if KEY_FILE.exists():
@@ -44,12 +62,35 @@ def restart_jarvis():
 
 def main():
     values = read_existing()
+    for name, title in (("ANTHROPIC_API_KEY", "Claude"), ("ELEVENLABS_API_KEY", "ElevenLabs")):
+        saved = values.get(name, "")
+        if not saved:
+            continue
+        if clean(saved) != saved:
+            values[name] = clean(saved)
+            print(f"The saved {title} key had {len(saved) - len(clean(saved))} stray characters. Removed them.")
+        if looks_right(name, clean(saved)):
+            print(f"The saved {title} key has the right shape.")
+        else:
+            print(f"The saved {title} key DOESN'T look right. Please paste it again below.")
     print("Type or paste each key, then press Enter. Nothing shows as you type. That's normal.")
     for name, label in NAMES:
         note = " (one is saved; press Enter to keep it)" if name in values else ""
-        entered = getpass.getpass(f"{label}{note}: ").strip()
-        if entered:
+        entered = getpass.getpass(f"{label}{note}: ")
+        stray = len(entered)
+        entered = clean(entered)
+        stray -= len(entered)
+        if stray:
+            print(f"   -> Removed {stray} stray characters.")
+        if not entered:
+            print("   -> Nothing typed, so the old key was kept." if name in values else "   -> Nothing typed.")
+        elif not looks_right(name, entered):
+            print(f"   -> That doesn't look like the right kind of key ({len(entered)} characters), so it wasn't saved.")
+        elif entered == values.get(name):
+            print("   -> That's the same key that was already saved.")
+        else:
             values[name] = entered
+            print(f"   -> NEW key received ({len(entered)} characters).")
     save(values)
     print("Saved on the Pi only. Restarting Jarvis...")
     restart_jarvis()
