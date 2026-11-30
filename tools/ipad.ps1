@@ -20,7 +20,7 @@ if ($Off) {
 Write-Host "Copying hand control to the Pi..."
 ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Target "mkdir -p ~/roboticArm/hand ~/.config/systemd/user"
 if ($LASTEXITCODE -ne 0) { Write-Host "Couldn't reach the Pi. Nothing was changed." -ForegroundColor Yellow; exit 1 }
-$Items = @(Get-ChildItem $Hand -File | Where-Object { $_.Extension -in ".js", ".py", ".html", ".service" } | ForEach-Object { $_.FullName })
+$Items = @(Get-ChildItem $Hand -File | Where-Object { $_.Extension -in ".js", ".py", ".html", ".service", ".png" } | ForEach-Object { $_.FullName })
 scp -q -o ConnectTimeout=10 $Items "${Target}:roboticArm/hand/"
 if ($LASTEXITCODE -ne 0) { Write-Host "The copy didn't finish. It's safe to run this again." -ForegroundColor Yellow; exit 1 }
 

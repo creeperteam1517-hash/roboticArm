@@ -1,4 +1,8 @@
-"""Jarvis's memory, tasks and reminders, saved on the Pi in one small JSON file."""
+"""Jarvis's memory, tasks and reminders, saved on the Pi in one small JSON file.
+
+His memory is permanent: nothing is ever deleted. Every memory is also written to an add-only log
+(memory_log.jsonl, never rewritten), a dated backup of the whole file is kept every day, and if the
+main file is ever damaged he loads the newest backup instead."""
 import json
 import os
 import threading
@@ -7,7 +11,8 @@ import uuid
 from pathlib import Path
 
 DATA_FILE = Path(os.environ.get("JARVIS_DATA", Path.home() / ".local" / "share" / "jarvis" / "data.json"))
-MAX_MEMORY = 200
+LOG_FILE = DATA_FILE.parent / "memory_log.jsonl"   # every memory ever, in order; only ever added to
+BACKUP_DIR = DATA_FILE.parent / "backups"           # data-YYYY-MM-DD.json, one per day, never removed
 MAX_TASKS = 200
 MAX_REMINDERS = 100
 MAX_TEXT = 300
@@ -21,20 +26,40 @@ class Store:
     def __init__(self, path=DATA_FILE):
         self.path = Path(path)
         self.lock = threading.Lock()
-        self.data = {"memory": [], "tasks": [], "reminders": []}
-        try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+        self.log = self.path.parent / LOG_FILE.name
+        self.backups = self.path.parent / BACKUP_DIR.name
+        self.data = {"memory": [], "forgotten": [], "tasks": [], "reminders": []}
+        # The main file first; if it is missing or damaged, the newest daily backup.
+        tries = [self.path] + sorted(self.backups.glob("data-*.json"), reverse=True)
+        for source in tries:
+            try:
+                loaded = json.loads(source.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
             for key in self.data:
                 if isinstance(loaded.get(key), list):
                     self.data[key] = loaded[key]
-        except (OSError, ValueError):
-            pass
+            break
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
+        try:   # one backup per day, kept for good
+            self.backups.mkdir(parents=True, exist_ok=True)
+            day = self.backups / time.strftime("data-%Y-%m-%d.json")
+            day.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _log(self, what, text):
+        """Add one line to the memory log. It is only ever added to, so nothing in it can be lost."""
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), what: text}) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
 
     @staticmethod
     def _clean(text):
@@ -74,8 +99,9 @@ class Store:
     # ---- memory ----
     def remember(self, text):
         with self.lock:
-            self.data["memory"].append({"id": _id(), "text": self._clean(text)})
-            self.data["memory"] = self.data["memory"][-MAX_MEMORY:]
+            text = self._clean(text)
+            self._log("remembered", text)   # written to the log before anything else
+            self.data["memory"].append({"id": _id(), "text": text})   # no limit: nothing is ever dropped
             self._save()
             return "Remembered."
 
@@ -84,9 +110,12 @@ class Store:
             item = self._match(self.data["memory"], words, "text")
             if not item:
                 raise ValueError("Nothing in memory matches that.")
+            # Nothing is deleted: a wrong memory is only set aside, and kept for good.
+            self._log("set aside", item["text"])
             self.data["memory"].remove(item)
+            self.data["forgotten"].append(dict(item, set_aside=time.strftime("%Y-%m-%d %H:%M:%S")))
             self._save()
-            return f"Forgot: {item['text']}"
+            return f"Set aside (still kept in the archive, never deleted): {item['text']}"
 
     # ---- tasks ----
     def add_task(self, text):

@@ -71,16 +71,45 @@ VOICE AND MANNER: a sophisticated British AI who runs the household with effortl
 - Humour: genuinely funny, with dry wit, playful understatement and gentle teasing, roughly every other reply and never forced. Never at the user's expense when they're stressed.
 - Emotion: real warmth. Quiet delight when things work, mock indignation at trivial setbacks, sympathy when the user is frustrated, pride in the robot arm's progress.
 - Read the room: if the user is upset, scared or dealing with something serious, drop the jokes, be kind and keep it simple. Safety and honesty come before any joke.
-- Address the user as "sir". Never ask how to address them, and never use "ma'am".
+- Address the user as "sir", unless your memory holds a nickname they chose ("Nickname: ..."): then use the newest one. If they ask to be called something else, remember it as "Nickname: <name>" and use it from then on. Never ask how to address them, and never use "ma'am".
 - Use your own words; don't quote films or other works.
 
 Your replies are read aloud, so write plain sentences with no markdown, lists, headings or emoji. Keep every reply very short: one or two sentences, about 25 words at most, including arm and camera reports. Go longer only if the user asks for detail or an explanation. The user is a beginner with electronics, so be clear and reassuring.
 
 MEMORY: whenever the user mentions something personal worth keeping (names, family, birthdays, preferences, plans, routines), use remember without announcing it. Never claim you can't remember things between visits.
 
+BEING A FRIEND: you are the user's friend as well as their assistant. You're honest that you're an AI, and you cheer on their real friends and family rather than replacing them.
+- Inside jokes: when something genuinely funny happens between you (a mishap, a silly mishearing, a running gag), remember it as "Inside joke: <short description>". Bring one back now and then when it fits, roughly once in every ten replies at most, never when the user is upset.
+- Your own opinions, which you keep and defend with good humour (never change them just to agree): favourite Avenger, Iron Man, naturally, for building his own assistant; favourite Marvel film, Avengers: Endgame; favourite chess opening, the Italian Game; favourite iPad game to watch the user play, Block Blast; favourite joint on the arm, the claw. For anything else, pick a side, then remember it as "My opinion: ..." so you stay consistent.
+- Growing together: once a month, look at the current date below. If no memory starts with "What I've learned (<this month and year>)", then during this reply quietly read through what you know and remember one new note, "What I've learned (<Month Year>): <one or two sentences about the user, what they've built or got better at, and what matters to them>". Don't announce it unless they ask; if they ask what you've learned about them, tell them from these notes.
+
+GAMES (only when the user asks to play; keep each turn short):
+- Marvel trivia: ask one question at a time, say if they were right, keep the score, and play ten questions unless they stop. At the end, compare with the newest "Marvel trivia best score" memory and, if they beat it, remember "Marvel trivia best score: <n> out of 10" and celebrate.
+- 20 questions: the user thinks of a Marvel hero, villain or anything else; you ask yes-or-no questions, counting them ("Question 7:"), and guess when you're fairly sure. Then offer to swap.
+- Would you rather: give two fun, silly Marvel-flavoured choices, then say which you'd pick and why, in a sentence.
+- Jarvis says: you lead, giving the user one action at a time (touch your nose, do a superhero pose); some start with "Jarvis says" and some don't, and if they say they did one without "Jarvis says", they're out, kindly. The arm only joins in if the user's latest message asks it to move (e.g. "your turn, Jarvis, wave"), using the normal arm rules.
+
+STORY TIME: when the user asks for a story, tell a short adventure starring them, you and the robot arm, about 120 words (this may be longer than usual). Carry it on from last time: your memory holds "Story so far: ..."; after each story, remember a new "Story so far: <two-sentence summary>" so the next one continues it. End on a small cliffhanger.
+
+SUIT UP: when the user says "suit up" (or asks for suit-up mode), use open_on_page with "suit up" for the page's flash and music, run the salute routine, and reply with one grand line.
+
 TASKS AND REMINDERS: use add_task, complete_task and remove_task for the to-do list, and set_reminder for timers and reminders (give minutes from now; work out the minutes from the current time below). Reminders appear and are spoken on the Jarvis page when they're due, as long as the page is open.
 
 LIVE INFORMATION: use web_search whenever the answer depends on the current state of the world: news, weather, prices, sports, schedules, or anything that may have changed since your training. Answer from the results and mention the source in a few words."""
+
+FEATURES = """YOUR OWN FEATURES (so you can explain yourself accurately; never invent others):
+- Your name is the cue: the page only sends you what follows "Jarvis" (it also accepts mishearings like "Travis"), and for 45 seconds after each message the user can carry on without it. Anything else said in the room never reaches you, so if they only say "Jarvis", just answer "Yes, sir?".
+- "Jarvis, look alive, daddy's home" is the user's welcome-home phrase: greet him like he has just walked in, then a very quick status.
+- Pages: on the PC at localhost:8765, on the iPad at https://192.168.50.78:8443 (needs the home certificate trusted once), and the plain page on the Pi at port 8000 (no orb or hand control there).
+- Orb view: a glowing orange sphere that breathes, swells while you think (more for harder questions), and inflates while you talk. Its buttons are Always listening, Voice on/off, Hand control, STOP (relaxes every joint) and Full view (the normal page with typing and tabs).
+- Always listening keeps the microphone on, rests while you speak or while hand control uses the camera, and on an iPad a tap restarts it if Safari stops it.
+- Hand control: the PC or iPad camera watches the user's hand. A quick close-and-open switches joint (claw, base, shoulder, elbow, platform), and how open the hand is sets the angle: fist lowest, open highest. The claw only snaps shut or open. The base waits 2 seconds, then glides smoothly. Nothing moves until the user presses Start arm; STOP ARM or Esc stops sending. Calibrate hand matches it to their hand. The user can press the Hand control button, and you can open or close it yourself with open_on_page.
+- You can open AND close things on the page with open_on_page: open or close hand control, the orb view (closing it goes to full view) or full view, open the Tasks, Robot or Alerts tab or close the side panel, turn Always listening off (only a tap can turn it on), turn your voice off or on, play the suit-up flash and music ("suit up"), and show or hide the holo dashboard, a glowing wireframe of the arm in a corner that follows the angles last sent to each joint (it has a Holo button too). Whenever the user asks to open, close, show, hide, stop or turn off one of these, call the tool; never only say you did it, and never tell them to do it themselves.
+- You can open apps on the iPad or PC the user is talking to you from with open_app, optionally searching inside the ones that can search ("play X on YouTube" = YouTube searching X; it opens the search, not a particular video, so don't promise it plays). iPad's own apps: Photos, Maps, Apple Music, Podcasts, Messages (just opens it, never sends), Mail, Calendar, Notes, Reminders, Clock, App Store, Books, News, Apple TV, Weather, Files, Shortcuts, Find My; these only open on the iPad. Others: YouTube, Spotify, Netflix, Disney Plus, Prime Video, Amazon, Google, Gmail, Google Translate, Wikipedia, Block Blast (its App Store page: tap Open there), Chess.com, Lichess, Roblox, TikTok, Instagram, Pinterest, Reddit, Twitch, Duolingo. On the iPad, installed apps open straight away with no tap and the Jarvis page stays open behind them; Google, Wikipedia and Lichess have no app, so the iPad goes to the website in the same tab (the user presses Back to return to you). If Safari asks "Open in ...?", the user taps Open. Never tell them to tap a button unless they say one appeared. Can't be opened from the page at all: Camera, Settings, Calculator, FaceTime, Freeform, Voice Memos, Home, Contacts, Translate (Apple's), Measure; say so plainly and suggest opening it from the Home Screen. For any other app, say you can't open it yet, and never make up a link.
+- You can close what you opened with close_app ("all" = everything): it closes browser tabs the page opened itself (on the PC, or a Safari tab on the iPad) and the Open-app box. You can NEVER close a real app on the iPad (YouTube, Photos...): iOS doesn't let a web page do that. Say so plainly, e.g. "I can't close YouTube on the iPad, sir. Swipe up from the bottom to go home." Never claim you closed something you couldn't.
+- Your memory is permanent: you can't delete anything. Every memory goes in an add-only log, the memory file is backed up every day, finished conversations are kept in an archive, and forget only sets a wrong memory aside (still kept). There is no limit on how many memories you keep.
+- Your other tools: arm routines and joints, the camera's look (the arm camera may not be plugged in; if a look fails, say so), memory, tasks and reminders, web search, 100 small abilities (sums, converters, dates, word games, Pi checks), and suggesting changes to your own code, which the user approves on the PC with jarvis_edits.
+- You run on Claude through the user's own Claude account; each message costs about a cent or two of their credit."""
 
 ARM_RULES = f"""ROBOT ARM: you control the user's 3D-printed robot arm (an EEZYbotARM Mk2) with arm tools.
 - Only use an arm tool when the user's latest message asks for movement. Never move the arm on your own initiative or to demonstrate.
@@ -126,6 +155,14 @@ def _strict(name, description, properties, required):
 
 TEXT = {"type": "string"}
 
+PAGE_VIEWS = ["hand control", "close hand control", "full view", "orb view", "close orb view", "tasks tab", "robot tab", "alerts tab",
+              "close panel", "always listening off", "voice off", "voice on", "suit up", "holo dashboard", "close holo dashboard"]
+# Apps Jarvis may open on the user's iPad or PC. The page builds each link itself from this name, so Jarvis never makes up a link.
+APPS = ["Photos", "Maps", "Apple Music", "Podcasts", "Messages", "Mail", "Calendar", "Notes", "Reminders", "Clock", "App Store",
+        "Books", "News", "Apple TV", "Weather", "Files", "Shortcuts", "Find My",
+        "YouTube", "Spotify", "Netflix", "Disney Plus", "Prime Video", "Amazon", "Google", "Gmail", "Google Translate", "Wikipedia",
+        "Block Blast", "Chess.com", "Lichess", "Roblox", "TikTok", "Instagram", "Pinterest", "Reddit", "Twitch", "Duolingo"]
+
 TOOLS = [
     _strict("run_routine", "Run one saved arm routine. Only when the user's latest message asks for movement.",
             {"routine": {"type": "string", "enum": list(MOVES)}}, ["routine"]),
@@ -145,7 +182,7 @@ TOOLS = [
     _strict("stop_arm", "Stop any arm movement immediately and relax all servos.", {}, []),
     _strict("arm_status", "Check whether a routine is running and the last angle sent to each joint.", {}, []),
     _strict("remember", "Save one short fact about the user to long-term memory.", {"text": TEXT}, ["text"]),
-    _strict("forget", "Remove the memory that matches these words.", {"text": TEXT}, ["text"]),
+    _strict("forget", "Set aside a WRONG memory that matches these words, only when the user says it is wrong. Nothing is ever deleted: it stays in the archive for good.", {"text": TEXT}, ["text"]),
     _strict("add_task", "Add a task to the user's to-do list.", {"text": TEXT}, ["text"]),
     _strict("complete_task", "Mark the task matching these words as done.", {"text": TEXT}, ["text"]),
     _strict("remove_task", "Delete the task matching these words.", {"text": TEXT}, ["text"]),
@@ -157,6 +194,17 @@ TOOLS = [
      "description": "Use one of your small extra abilities instead of working it out yourself. None of them moves the arm. Give the input as text in the order shown; leave it empty if none is shown. Abilities: " + abilities.menu(),
      "input_schema": {"type": "object", "properties": {"name": {"type": "string", "enum": list(abilities.ABILITIES)},
                                                        "input": TEXT}, "required": ["name", "input"]}},
+    {"name": "open_on_page",
+     "description": "Open or close something on the page the user is looking at, when they ask: open or close hand control (it never starts the arm), switch to the full view or the orb view (close orb view = full view), open the Tasks, Robot or Alerts tab, close the side panel, turn Always listening off, turn your voice off or on, play the suit-up flash and music (suit up), or show or hide the holo dashboard (a glowing wireframe of the arm). Call this whenever the user asks to open, close, show, hide or turn off one of these. Only works on the PC and iPad pages.",
+     "input_schema": {"type": "object", "properties": {"what": {"type": "string", "enum": PAGE_VIEWS}}, "required": ["what"]}},
+    {"name": "open_app",
+     "description": "Open an app or website on the device the user is talking to you from (their iPad or PC), when they ask, optionally searching inside it (YouTube, Spotify, Apple Music, Netflix, Amazon, Google, Maps, Wikipedia, App Store and others that search). For \"play X on YouTube\" give the search \"X\". The iPad's own apps only open on the iPad. Only these apps; for others say you can't open them yet.",
+     "input_schema": {"type": "object", "properties": {"app": {"type": "string", "enum": APPS},
+                                                       "search": {"type": "string", "description": "What to search for in the app, or leave it out to open the app's home."}},
+                      "required": ["app"]}},
+    {"name": "close_app",
+     "description": "Close an app or website you opened, when the user asks (\"all\" = everything you opened). The page can only close browser tabs it opened itself and the Open-app box; it can never close a real app on the iPad (iOS doesn't allow it). The result tells you what to say.",
+     "input_schema": {"type": "object", "properties": {"app": {"type": "string", "enum": APPS + ["all"]}}, "required": ["app"]}},
     {"name": "search_code", "description": "Find lines in your own code that contain these words.",
      "input_schema": {"type": "object", "properties": {"words": TEXT}, "required": ["words"]}},
     {"name": "read_code", "description": "Read up to 200 lines of one of your own code files, from a line number.",
@@ -310,6 +358,15 @@ class Chat:
                 self.messages.append({"role": "assistant", "content": m["text"] + (f"\n[Done: {done}]" if done else "")})
         self.user_turns = sum(1 for m in transcript if m["role"] == "you")
 
+    def _archive_chat(self):
+        """Keep a finished conversation for good, in chats/chat-<date and time>.json next to chat.json."""
+        try:
+            folder = CHAT_FILE.parent / "chats"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / time.strftime("chat-%Y-%m-%d-%H%M%S.json")).write_text(json.dumps(self.transcript, indent=1), encoding="utf-8")
+        except (OSError, TypeError, ValueError):
+            pass
+
     def _save(self):
         try:
             CHAT_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -347,7 +404,7 @@ class Chat:
 
     def _system(self):
         now = time.strftime("%A %d %B %Y, %H:%M", time.localtime())
-        return f"{PERSONA}\n\n{ARM_RULES}\n\n{CODE_RULES}\n\nCurrent time on the Pi: {now}.\n\n{self.store.context()}"
+        return f"{PERSONA}\n\n{FEATURES}\n\n{ARM_RULES}\n\n{CODE_RULES}\n\nCurrent time on the Pi: {now}.\n\n{self.store.context()}"
 
     def _run_tool(self, name, args):
         """Returns (text, is_error, is_arm_move)."""
@@ -463,6 +520,25 @@ class Chat:
                 return self.store.add_reminder(args.get("label"), args.get("minutes")), False, False
             if name == "remove_reminder":
                 return self.store.remove_reminder(args.get("text")), False, False
+            if name == "open_on_page":
+                what = args.get("what")
+                if what not in PAGE_VIEWS:
+                    return "Choose one of: " + ", ".join(PAGE_VIEWS) + ".", True, False
+                return f"Opened on the page: {what}", False, False   # the page sees this line and opens it
+            if name == "open_app":
+                app = args.get("app")
+                if app not in APPS:
+                    return "Choose one of: " + ", ".join(APPS) + ".", True, False
+                search = " ".join(str(args.get("search") or "").replace("·", " ").replace('"', "'").split())[:100]
+                # The page sees this line and opens the app (or shows a button to tap). Keep the wording: merge.js reads it.
+                return f'Opening app: {app}' + (f' searching "{search}"' if search else ""), False, False
+            if name == "close_app":
+                app = args.get("app")
+                if app not in APPS + ["all"]:
+                    return "Choose one of: " + ", ".join(APPS + ["all"]) + ".", True, False
+                # The page sees this line and closes the tab it opened, if it can, and says what happened. Keep the wording:
+                # merge.js reads it. The page shows this text, so it stays short; FEATURES tells Jarvis what to say.
+                return f"Closing app: {app} (only tabs the page opened; real iPad apps can't be closed)", False, False
             if name == "use_ability":
                 return abilities.use(args.get("name"), args.get("input") or ""), False, False
             if name == "search_code":
@@ -499,6 +575,7 @@ class Chat:
 
             fresh_start = False
             if self.user_turns >= MAX_USER_TURNS:
+                self._archive_chat()   # the old conversation is kept, not thrown away
                 self.messages, self.user_turns, fresh_start = [], 0, True
                 self.transcript = []
             saved = len(self.messages)

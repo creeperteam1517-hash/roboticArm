@@ -8,6 +8,7 @@ The address is home-made secure: the browser warns once, then allows its camera.
 password, so keep it on the home Wi-Fi only.
 """
 import json
+import base64
 import os
 import re
 import socket
@@ -22,10 +23,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from arm_link import Link, LinkError, jarvis_url
 
 TLS = os.environ.get("HAND_TLS") == "1"
+CA_FILE = None                   # the Pi's home authority, once made (see certificate())
 PORT = int(os.environ.get("HAND_PORT", "8443" if TLS else "8765"))
 HOSTS = (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
 FILES = {"/hand": ("hand.html", "text/html")}
 FILES.update({f"/{n}.js": (f"{n}.js", "text/javascript") for n in ("decide", "flick", "control", "link", "merge")})
+# Jarvis's app icon (his orange orb), used when he's added to an iPad's home screen.
+FILES.update({"/apple-touch-icon.png": ("jarvis-icon-180.png", "image/png"), "/jarvis-icon-180.png": ("jarvis-icon-180.png", "image/png"),
+              "/jarvis-icon-512.png": ("jarvis-icon-512.png", "image/png"), "/jarvis-orb-icon.png": ("jarvis-icon-180.png", "image/png")})
+# The iPad's icon picture is put inside the page itself: the iPad fetches a linked icon separately and can fail
+# (it then shows a plain "J"), but a picture inside the page always works.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jarvis-icon-180.png"), "rb") as _icon:
+    ICON_DATA = "data:image/png;base64," + base64.b64encode(_icon.read()).decode()
+ICON_TAGS = ('<link rel="apple-touch-icon" sizes="180x180" href="' + ICON_DATA + '">\n<link rel="icon" type="image/png" href="/jarvis-icon-512.png">\n'
+             '<meta name="apple-mobile-web-app-title" content="Jarvis">\n')
 HERE = os.path.dirname(os.path.abspath(__file__))
 link = Link()
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -45,6 +56,31 @@ def diary(*words):
         f.write(time.strftime("%H:%M:%S ") + " | ".join(" ".join(str(w).split())[:200] for w in words) + "\n")
 
 
+last_take_over = 0.0
+
+
+def take_over(fullscreen):
+    """'Look alive, daddy's home': bring the Jarvis Chrome window to the front (PC only, see take_over.ps1).
+
+    Only the window titled "Jarvis..." is touched. At most once every 5 seconds, so it can't fight you for the screen.
+    """
+    global last_take_over
+    if TLS or os.name != "nt":
+        return "only on the PC"
+    if time.monotonic() - last_take_over < 5:
+        return "skipped, too soon"
+    last_take_over = time.monotonic()
+    args = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "take_over.ps1")]
+    try:
+        result = subprocess.run(args + (["-Fullscreen"] if fullscreen else []), capture_output=True, text=True, timeout=20,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        said = (result.stdout.strip().splitlines() or [result.stderr.strip()[:100] or "no answer"])[-1]
+    except (OSError, subprocess.TimeoutExpired) as problem:
+        said = f"failed: {problem}"
+    diary("take over", said)
+    return said
+
+
 def our_host(host):
     """On the PC only this PC; on the Pi a home network address or name. A website's name is never accepted."""
     if not TLS:
@@ -60,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _reply(self, code, body=b"", kind="application/json"):
         self.send_response(code)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Type", kind if kind.startswith("image/") else kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
@@ -95,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, LinkError):
             self._reply(200, AWAY.encode(), "text/html")
             return
+        top, found_head, rest = page.partition("</head>")
+        if found_head:
+            page = top + ICON_TAGS + found_head + rest
         head, found, tail = page.rpartition("</body>")
         if found:
             page = head + '<script src="/merge.js"></script>\n</body>' + tail
@@ -168,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/arm/stop":
                 link.stop()
                 self._json(200, {})
+            elif self.path == "/take-over":
+                self._json(200, {"done": take_over(data.get("fullscreen") is True)})
             else:
                 self._json(404, {"error": "Not found."})
         except (LinkError, OSError) as problem:
@@ -212,6 +253,14 @@ class TlsServer(ThreadingHTTPServer):
         lines = request.recv(4096).decode("latin-1").split("\r\n")
         host = next((x[5:].strip() for x in lines if x.lower().startswith("host:")), "")
         diary("plain http", client_address[0])
+        path = lines[0].split(" ")[1] if lines and len(lines[0].split(" ")) > 1 else "/"
+        if our_host(host) and path.split("?")[0] == "/jarvis-home.crt" and CA_FILE:
+            # The home authority, for the iPad to trust once in Settings. It's public: it has no key in it.
+            body = subprocess.run(["openssl", "x509", "-in", CA_FILE, "-outform", "DER"], capture_output=True, check=True).stdout
+            diary("authority downloaded", client_address[0])
+            request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-x509-ca-cert\r\nContent-Disposition: attachment; filename=jarvis-home.crt\r\n"
+                            + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+            return
         if our_host(host):
             request.sendall(f"HTTP/1.1 302 Found\r\nLocation: https://{host}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
 
@@ -220,29 +269,55 @@ class TlsServer(ThreadingHTTPServer):
 
 
 def certificate():
-    """Makes this Pi's own certificate the first time. The key never leaves the Pi."""
+    """This Pi's own certificates, made here the first time. No key ever leaves the Pi.
+
+    Apple devices only open a secure page whose certificate comes from an authority they trust. So the Pi makes a
+    tiny home authority (ca.pem), which the iPad can trust once in Settings, and a separate page certificate
+    signed by it (page.pem). The authority is limited to home addresses and this Pi's own name, so it can't vouch
+    for any other website. The page certificate is remade if the Pi's address changes, and before it runs out.
+    """
     folder = os.path.join(os.path.expanduser("~"), ".local", "share", "jarvis", "tls")
-    cert, key = os.path.join(folder, "cert.pem"), os.path.join(folder, "key.pem")
-    if not (os.path.exists(cert) and os.path.exists(key)):
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.168.0.1", 9))      # sends nothing; it only finds this Pi's own address
-            address = s.getsockname()[0]
-        old = os.umask(0o077)
-        try:
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
-                            "-days", "800", "-subj", "/CN=Jarvis at home", "-keyout", key, "-out", cert,
-                            "-addext", f"subjectAltName=IP:{address},DNS:{socket.gethostname()}.local",
-                            "-addext", "extendedKeyUsage=serverAuth"], check=True, capture_output=True)
-        finally:
-            os.umask(old)
-    return cert, key
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    ca, ca_key = os.path.join(folder, "ca.pem"), os.path.join(folder, "ca-key.pem")
+    page, page_key, chain = os.path.join(folder, "page.pem"), os.path.join(folder, "page-key.pem"), os.path.join(folder, "chain.pem")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.168.0.1", 9))          # sends nothing; it only finds this Pi's own address
+        address = s.getsockname()[0]
+    name = socket.gethostname() + ".local"
+    run = lambda *args: subprocess.run(["openssl", *args], check=True, capture_output=True, text=True).stdout
+    old = os.umask(0o077)
+    try:
+        if not (os.path.exists(ca) and os.path.exists(ca_key)):
+            run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650", "-subj", "/CN=Jarvis home (this Pi only)",
+                "-keyout", ca_key, "-out", ca,
+                "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                "-addext", f"nameConstraints=critical,permitted;IP:192.168.0.0/255.255.0.0,permitted;IP:10.0.0.0/255.0.0.0,permitted;DNS:{name}")
+        fresh = os.path.exists(page) and address in run("x509", "-in", page, "-noout", "-ext", "subjectAltName") and \
+            subprocess.run(["openssl", "x509", "-in", page, "-noout", "-checkend", str(30 * 86400)], capture_output=True).returncode == 0
+        if not fresh:
+            request = os.path.join(folder, "page.csr"), os.path.join(folder, "page.ext")
+            run("req", "-newkey", "rsa:2048", "-nodes", "-sha256", "-subj", "/CN=Jarvis", "-keyout", page_key, "-out", request[0])
+            with open(request[1], "w") as f:
+                f.write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+                        f"extendedKeyUsage=serverAuth\nsubjectAltName=IP:{address},DNS:{name}\n")
+            run("x509", "-req", "-in", request[0], "-CA", ca, "-CAkey", ca_key, "-CAcreateserial", "-days", "397", "-sha256",
+                "-extfile", request[1], "-out", page)
+            with open(chain, "w") as f:
+                f.write(open(page).read() + open(ca).read())
+            for x in request:
+                os.remove(x)
+    finally:
+        os.umask(old)
+    return chain, page_key, ca
 
 
 def serve_tls():
-    cert, key = certificate()
+    global CA_FILE
+    chain, key, CA_FILE = certificate()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(cert, key)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(chain, key)
     server = TlsServer((os.environ.get("HAND_BIND", "0.0.0.0"), PORT), Handler)
     server.context = context
     print(f"Jarvis with hand control: secure port {PORT}", flush=True)
